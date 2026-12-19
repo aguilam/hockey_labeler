@@ -1,14 +1,14 @@
-import cv2
-import pandas as pd
-import numpy as np
-from ultralytics.trackers import BYTETracker
 from argparse import Namespace
-from ultralytics.engine.results import Boxes
-from pathlib import Path
 from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from ultralytics.engine.results import Boxes
+from ultralytics.trackers import BYTETracker
 
 
-def numpy_iou_box(box_a, box_b):
+def numpy_iou_box(box_a, box_b) -> float:
     box_a = np.array(box_a)
     box_b = np.array(box_b)
 
@@ -102,7 +102,7 @@ def track_object_id(data: pd.DataFrame) -> pd.DataFrame:
             )
     results_df = pd.DataFrame(
         trajectories,
-        columns=["frame_offset", "x", "y", "track_id", "conf", "detection_id"],
+        columns=["frame_offset", "x", "y", "track_id", "conf", "detection_id"],  # ty: ignore[invalid-argument-type]
     )
     merged_df = data.merge(
         results_df[["detection_id", "track_id"]], on="detection_id", how="left"

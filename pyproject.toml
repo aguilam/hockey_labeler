@@ -1,0 +1,18 @@
+[tool.mypy]
+python_version = "3.11"
+exclude = ['(^|/)(\.venv|input|output|sam3|__pycache__)/']
+ignore_missing_imports = true
+follow_imports = "silent"
+warn_unused_configs = true
+warn_unused_ignores = false
+no_implicit_optional = true
+
+[[tool.mypy.overrides]]
+module = ["sam3.*", "ultralytics.*", "roboflow.*", "torch.*", "cv2.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["geometry", "camera_track", "rink_projection"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true

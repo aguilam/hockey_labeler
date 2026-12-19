@@ -1,16 +1,16 @@
-import json
+import pandas as pd
+
+from models import box_video_predict, keypoints_video_predict
 from normalized_video import normalize_video
-from segment_boxes import segment_objects
-from visualize import build_heatmap, build_trajectory, build_video_visualization
 from player_team_guesser import (
+    area_homography,
     find_player_team,
     normalize_results_data,
     normalized_keypoints_data,
-    area_homography,
 )
+from segment_boxes import segment_objects
 from track_object_id import track_object_id
-from models import box_video_predict, keypoints_video_predict
-import pandas as pd
+from visualize import build_heatmap, build_trajectory, build_video_visualization
 
 
 def df_to_trajectories(df: pd.DataFrame):
@@ -42,12 +42,12 @@ trackedData = track_object_id(data)
 data_with_players = find_player_team(trackedData)
 segmented_data = segment_objects(data_with_players)
 print("Started building heatmaps...")
-build_heatmap(data_with_players[data_with_players["class"] == "player"], "players")
+build_heatmap(data_with_players[data_with_players["class"] == "player"], "Players")
 build_heatmap(
-    data_with_players[data_with_players["player_team"] == 1], "first team players"
+    data_with_players[data_with_players["player_team"] == 1], "First team players"
 )
 build_heatmap(
-    data_with_players[data_with_players["player_team"] == 2], "second team players"
+    data_with_players[data_with_players["player_team"] == 2], "Second team players"
 )
 
 trajectories = df_to_trajectories(data_with_players)

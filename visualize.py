@@ -1,8 +1,7 @@
-from math import nan
 import cv2
 import numpy as np
-from scipy.ndimage import gaussian_filter
 import pandas as pd
+from scipy.ndimage import gaussian_filter
 
 
 def build_heatmap(data: pd.DataFrame, heatmap_name: str):
@@ -37,13 +36,13 @@ def build_heatmap(data: pd.DataFrame, heatmap_name: str):
     court_photo = cv2.imread("input/overlay_image.png")
     court_photo_resized = cv2.resize(court_photo, (640, 480))
     dst = cv2.addWeighted(court_photo_resized, 0.6, overlay_image, 0.4, 0.0)
-    cv2.imwrite(f"output/{heatmap_name}.png", dst)
+    cv2.imwrite(f"output/image/{heatmap_name}.png", dst)
 
 
 def build_trajectory(trajectories: list):
     overlay_img = np.zeros((480, 640, 3), np.uint8)
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    out = cv2.VideoWriter("output/Trajectory.mp4", fourcc, 30, (640, 480))
+    fourcc = cv2.VideoWriter.fourcc(*"mp4v")
+    out = cv2.VideoWriter("output/video/Trajectory.mp4", fourcc, 30, (640, 480))
 
     court_photo = cv2.imread("input/overlay_image.png")
     court_photo_resized = cv2.resize(court_photo, (640, 480))
@@ -76,7 +75,7 @@ def build_trajectory(trajectories: list):
         dst = cv2.addWeighted(court_photo_resized, 0.6, overlay_img, 0.4, 0.0)
         out.write(dst)
         last_point = points[-1][1:3]
-        cv2.imwrite("output/trajectory.png", dst)
+        cv2.imwrite("output/image/trajectory.png", dst)
     out.release()
 
 
@@ -85,13 +84,13 @@ def build_video_visualization(data: pd.DataFrame):
     teams = ["", "Gamblers", "Ghosts"]
     video = cv2.VideoCapture("input/match.mp4")
     video_out = cv2.VideoWriter(
-        "output/final_video.mp4",
-        cv2.VideoWriter_fourcc(*"mp4v"),
+        "output/video/final_video.mp4",
+        cv2.VideoWriter.fourcc(*"mp4v"),
         30,
         frameSize=(640, 480),
     )
     for key, group in data.groupby("frame_offset"):
-        video.set(cv2.CAP_PROP_POS_FRAMES, key)
+        video.set(cv2.CAP_PROP_POS_FRAMES, key)  # ty: ignore[invalid-argument-type]
         ret, frame = video.read()
         shapes = np.zeros_like(frame, np.uint8)
         boxes_to_draw = []
@@ -99,7 +98,7 @@ def build_video_visualization(data: pd.DataFrame):
             continue
         for _, box in group.iterrows():
             box_color = colors[box["class_id"]]
-            if box["mask_points"] is not np.nan and box["mask_points"] is not None:
+            if np.isnan(box["mask_points"]) and box["mask_points"] is not None:
                 pts = [
                     np.array(polygon, dtype=np.int32) for polygon in box["mask_points"]
                 ]

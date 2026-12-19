@@ -1,14 +1,16 @@
-from pathlib import Path
-import cv2
-import pandas as pd
-from sam3 import build_sam3_image_model
-from sam3.model.sam3_image_processor import Sam3Processor
-from PIL import Image
-import numpy as np
 import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pandas as pd
+from PIL import Image
+from sam3.model.sam3_image_processor import Sam3Processor
+
+from sam3 import build_sam3_image_model
 
 
-def segment_objects(data: pd.DataFrame):
+def segment_objects(data: pd.DataFrame) -> pd.DataFrame:
     print("Starting object segmentation...")
     if Path("output/segmented_data.json").exists():
         print("Skipping objects segmentation")
@@ -35,7 +37,6 @@ def segment_objects(data: pd.DataFrame):
     i = 0
     processor = Sam3Processor(model, device="cuda")
     procent = 1000 / 100
-    # change to proceed rows
     processed_rows = 0
     objects_point = []
     for _, row in filteredData.iterrows():
@@ -117,7 +118,7 @@ def segment_objects(data: pd.DataFrame):
             end="",
         )
     video.release()
-    pointed_pd = pd.DataFrame(objects_point, columns=["detection_id", "mask_points"])
+    pointed_pd = pd.DataFrame(objects_point, columns=["detection_id", "mask_points"]) # ty: ignore[invalid-argument-type]
     merged_pd = data.merge(pointed_pd, on="detection_id", how="left")
     merged_pd.to_json("output/segmented_data.json", orient="split", force_ascii=False)
     print("\nFinished segments objects")

@@ -1,9 +1,10 @@
 import json
-import pandas as pd
+from pathlib import Path
+
 import cv2
 import numpy as np
+import pandas as pd
 from scipy.cluster.vq import kmeans, vq
-from pathlib import Path
 
 
 def area_homography(data: pd.DataFrame):
@@ -25,7 +26,7 @@ def area_homography(data: pd.DataFrame):
             np.float32
         )
 
-        h, status = cv2.findHomography(pts_src, pts_dst)
+        h, _ = cv2.findHomography(pts_src, pts_dst)
 
         im_dst = cv2.warpPerspective(frame, h, (800, 600))
 
@@ -77,7 +78,7 @@ def normalize_results_data() -> pd.DataFrame:
     if Path("output/box_predictions_normalized.json").exists():
         print("Skipping normalizing data")
         print("Data normalized")
-        return pd.read_json("output/box_predictions_normalized.json", orient="split")
+        return pd.read_json("output/data/box_predictions_normalized.json", orient="split")
     with open("output/box_predictions.json", "r") as file:
         data = json.load(file)
     normalized_df = pd.json_normalize(data["hockey-labeler-drbmv"])
@@ -87,29 +88,29 @@ def normalize_results_data() -> pd.DataFrame:
     test = normalized_df.explode("predictions")
     test_non_null = test[test["predictions"].notna()].copy()
 
-    test2 = pd.json_normalize(
+    norm = pd.json_normalize(
         data=test_non_null["predictions"], meta=["time_offset", "frame_offset"]
     )
-    test2["frame_offset"] = test_non_null["frame_offset"].values
-    test2["time_offset"] = test_non_null["time_offset"].values
-    test2["x_min"] = test2["x"] - test2["width"] / 2
-    test2["y_min"] = test2["y"] - test2["height"] / 2
-    test2["x_max"] = test2["x"] + test2["width"] / 2
-    test2["y_max"] = test2["y"] + test2["height"] / 2
-    test_final = test2
+    norm["frame_offset"] = test_non_null["frame_offset"].values
+    norm["time_offset"] = test_non_null["time_offset"].values
+    norm["x_min"] = norm["x"] - norm["width"] / 2
+    norm["y_min"] = norm["y"] - norm["height"] / 2
+    norm["x_max"] = norm["x"] + norm["width"] / 2
+    norm["y_max"] = norm["y"] + norm["height"] / 2
+    test_final = norm
     test_final.to_json(
-        "output/box_predictions_normalized.json", orient="split", force_ascii=False
+        "output/data/box_predictions_normalized.json", orient="split", force_ascii=False
     )
     print("Data normalized")
     return test_final
 
 
-def find_player_team(data: pd.DataFrame):
+def find_player_team(data: pd.DataFrame) -> pd.DataFrame:
     print("Starting guess player team...")
     if Path("output/data_with_players.json").exists():
         print("Skipping player team guessing")
         print("Finished guess player team")
-        return pd.read_json("output/data_with_players.json", orient="split")
+        return pd.read_json("output/data/data_with_players.json", orient="split")
     players = data[data["class"] == "player"].reset_index(drop=True).copy()
     player_hsv = {}
     cap = cv2.VideoCapture("input/match.mp4")
@@ -164,7 +165,7 @@ def find_player_team(data: pd.DataFrame):
         player_mask, "track_id"
     ].map(track_to_team)
     result_df.to_json(
-        "output/data_with_players.json", orient="split", force_ascii=False
+        "output/data/data_with_players.json", orient="split", force_ascii=False
     )
     print("\nFinished guess player team")
     return result_df

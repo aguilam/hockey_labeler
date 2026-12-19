@@ -4,7 +4,7 @@ import cv2
 def normalize_video():
     print("Starting video normalization")
     cap = cv2.VideoCapture("input/raw_match.mp4")
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    fourcc = cv2.VideoWriter.fourcc(*"mp4v")
     out = cv2.VideoWriter("input/match.mp4", fourcc, 20.0, (640, 480))
     while cap.isOpened():
         ret, frame = cap.read()

@@ -1,3 +1,5 @@
+from typing import cast
+
 import cv2
 import numpy as np
 import pandas as pd
@@ -6,7 +8,7 @@ from scipy.ndimage import gaussian_filter
 
 def build_heatmap(data: pd.DataFrame, heatmap_name: str):
     bboxes = []
-    for _, row in data.iterrows():
+    for _, row in data.itertuples():
         bboxes.append(
             [
                 row["x"],
@@ -15,11 +17,7 @@ def build_heatmap(data: pd.DataFrame, heatmap_name: str):
                 row["height"],
             ]
         )
-
-    if len(bboxes) == 0:
-        feet_points = np.zeros((0, 4), dtype=np.float64)
-    else:
-        feet_points = np.array(bboxes, dtype=np.float64)
+    feet_points = data[["x","y_max","width","height"]].to_numpy(dtype=np.float64)
 
     H, _, _ = np.histogram2d(
         feet_points[:, 0],
@@ -47,7 +45,7 @@ def build_trajectory(trajectories: list):
     court_photo = cv2.imread("input/overlay_image.png")
     court_photo_resized = cv2.resize(court_photo, (640, 480))
 
-    last_point = []
+    last_point: tuple[float,float] | None = None
     for _, points in enumerate(trajectories):
         if last_point:
             x_prev, y_prev = last_point
@@ -90,51 +88,50 @@ def build_video_visualization(data: pd.DataFrame):
         frameSize=(640, 480),
     )
     for key, group in data.groupby("frame_offset"):
-        video.set(cv2.CAP_PROP_POS_FRAMES, key)  # ty: ignore[invalid-argument-type]
+        video.set(cv2.CAP_PROP_POS_FRAMES, cast(int, key))  # ty: ignore[invalid-argument-type]
         ret, frame = video.read()
         shapes = np.zeros_like(frame, np.uint8)
-        boxes_to_draw = []
+        boxes_to_draw: list[tuple[int, int, int, int, tuple[int, int, int]]] = []
         if not ret or frame is None:
             continue
-        for _, box in group.iterrows():
-            box_color = colors[box["class_id"]]
-            if np.isnan(box["mask_points"]) and box["mask_points"] is not None:
-                pts = [
-                    np.array(polygon, dtype=np.int32) for polygon in box["mask_points"]
-                ]
+        for class_id, mask_points,x_min,x_max,y_min,y_max in zip(
+            group["class_id"],
+            group["mask_points"],
+            group["x_min"],
+            group["x_max"],
+            group["y_min"],
+            group["y_max"],
+        ):
+            box_color = colors[int(class_id)]
+            if isinstance(mask_points, list) and mask_points:
+                pts = [np.array(polygon, dtype=np.int32) for polygon in mask_points]
                 cv2.fillPoly(shapes, pts, box_color)
             else:
-                cv2.rectangle(
-                    shapes,
-                    (box["x_min"], box["y_min"]),
-                    (box["x_max"], box["y_max"]),
-                    box_color,
-                    -1,
-                )
-                boxes_to_draw.append((box, box_color))
+                x1, y1, x2, y2 = int(x_min), int(y_min), int(x_max), int(y_max)
+                cv2.rectangle(shapes, (x1, y1), (x2, y2), box_color, -1)
+                boxes_to_draw.append((x1, y1, x2, y2, box_color))
         alpha = 0.4
         blended = cv2.addWeighted(frame, 1.0 - alpha, shapes, alpha, 0.0)
         mask = cv2.cvtColor(shapes, cv2.COLOR_BGR2GRAY) > 0
         dst = np.where(mask[:, :, None], blended, frame).astype(np.uint8)
-        for box, box_color in boxes_to_draw:
-            cv2.rectangle(
-                dst,
-                (int(box["x_min"]), int(box["y_min"])),
-                (int(box["x_max"]), int(box["y_max"])),
-                box_color,
-                2,
-            )
-        for _, box in group.iterrows():
-            box_id = str(box["track_id"])
+        for x1, y1, x2, y2, box_color in boxes_to_draw:
+            cv2.rectangle(dst, (x1, y1), (x2, y2), box_color, 2)
+        for track_id, cls, player_team, x_min, y_min in zip(
+            group["track_id"],
+            group["class"],
+            group["player_team"],
+            group["x_min"],
+            group["y_min"],
+        ):            
             class_title = (
-                "#" + box_id + "" + box["class"] + " " + teams[int(box["player_team"])]
-                if box["class"] == "player" and pd.notna(box["player_team"])
-                else box["class"]
+                f"#{track_id}{cls} {teams[player_team]}"
+                if cls == "player" and pd.notna(player_team)
+                else cls
             )
             cv2.putText(
                 dst,
                 class_title,
-                (box["x_min"], box["y_min"] - 10),
+                (x_min, y_min - 10),
                 cv2.FONT_HERSHEY_COMPLEX,
                 fontScale=0.3,
                 color=(0, 0, 0),

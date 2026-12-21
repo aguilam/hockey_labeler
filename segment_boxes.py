@@ -1,50 +1,46 @@
-import json
 from pathlib import Path
 
 import cv2
 import numpy as np
-import pandas as pd
+import polars as pl
 from PIL import Image
+from sam3 import build_sam3_image_model
 from sam3.model.sam3_image_processor import Sam3Processor
 
-from sam3 import build_sam3_image_model
 
-
-def segment_objects(data: pd.DataFrame) -> pd.DataFrame:
+def segment_objects(data: pl.DataFrame) -> pl.DataFrame:
     print("Starting object segmentation...")
-    if Path("output/segmented_data.json").exists():
+    if Path("output/data/segmented_data.parquet").exists():
         print("Skipping objects segmentation")
-        with open("output/segmented_data.json", "r") as f:
-            data = json.load(f)
-        df_normalized = pd.json_normalize(data)
-        columns = df_normalized.loc[0, "columns"]
-        data = df_normalized.loc[0, "data"]
-
-        return pd.DataFrame(data, columns=columns)
-    filteredData = (
-        data[(data["class"] != "scoreboard") & (data["class"] != "goal")]
-        .reset_index()
-        .copy()
-    )
+        return pl.read_parquet("output/data/segmented_data.parquet")
+    filteredData =  data.filter(~pl.col("class").is_in(["scoreboard","goal"]))
+    
     video = cv2.VideoCapture("input/match.mp4")
     model = build_sam3_image_model(
-        bpe_path="sam3/assets/bpe_simple_vocab_16e6.txt.gz",
+        bpe_path="sam3_assets/bpe_simple_vocab_16e6.txt.gz",
         device="cuda",
         eval_mode=True,
         checkpoint_path="sam3.pt",
         load_from_HF=False,
     )
-    i = 0
     processor = Sam3Processor(model, device="cuda")
     procent = 1000 / 100
     processed_rows = 0
     objects_point = []
-    for _, row in filteredData.iterrows():
-        video.set(cv2.CAP_PROP_POS_FRAMES, int(row["frame_offset"]))
-        ret, frame = video.read()
-        if not ret or frame is None:
-            continue
 
+    last_fo, last_frame = None, None
+
+    for row in filteredData.iter_rows(named=True):
+        fo = int(row["frame_offset"])
+        if fo != last_fo:
+            video.set(cv2.CAP_PROP_POS_FRAMES, fo)
+            ret, fr = video.read()
+            if not ret or fr is None:
+                continue
+            last_fo, last_frame = fo, fr
+        frame = last_frame
+        if frame is None:
+            continue
         x1 = int(row["x_min"]) - 5
         y1 = int(row["y_min"]) - 5
         x2 = int(row["x_max"]) + 5
@@ -109,7 +105,6 @@ def segment_objects(data: pd.DataFrame) -> pd.DataFrame:
                 points.append(normalized_points)
         objects_point.append([row["detection_id"], points])
         processed_rows += 1
-        i += 1
         if processed_rows > 1000:
             break
         print(
@@ -118,8 +113,15 @@ def segment_objects(data: pd.DataFrame) -> pd.DataFrame:
             end="",
         )
     video.release()
-    pointed_pd = pd.DataFrame(objects_point, columns=["detection_id", "mask_points"]) # ty: ignore[invalid-argument-type]
-    merged_pd = data.merge(pointed_pd, on="detection_id", how="left")
-    merged_pd.to_json("output/segmented_data.json", orient="split", force_ascii=False)
+    pointed_pd = pl.DataFrame(
+        objects_point, 
+        orient="row",
+        schema={
+            "detection_id": data.schema["detection_id"],
+            "mask_points": pl.List(pl.List(pl.List(pl.Int64)))
+        }
+    ).unique(subset="detection_id", keep="first")
+    merged_pd = data.join(pointed_pd, on="detection_id", how="left",validate="m:1")
+    merged_pd.write_parquet("output/data/segmented_data.parquet")
     print("\nFinished segments objects")
     return merged_pd

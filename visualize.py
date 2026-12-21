@@ -2,22 +2,12 @@ from typing import cast
 
 import cv2
 import numpy as np
-import pandas as pd
+import polars as pl
 from scipy.ndimage import gaussian_filter
 
 
-def build_heatmap(data: pd.DataFrame, heatmap_name: str):
-    bboxes = []
-    for _, row in data.itertuples():
-        bboxes.append(
-            [
-                row["x"],
-                row["y_max"],
-                row["width"],
-                row["height"],
-            ]
-        )
-    feet_points = data[["x","y_max","width","height"]].to_numpy(dtype=np.float64)
+def build_heatmap(data: pl.DataFrame, heatmap_name: str) -> None:
+    feet_points = data[["x","y_max","width","height"]].to_numpy()
 
     H, _, _ = np.histogram2d(
         feet_points[:, 0],
@@ -46,7 +36,7 @@ def build_trajectory(trajectories: list):
     court_photo_resized = cv2.resize(court_photo, (640, 480))
 
     last_point: tuple[float,float] | None = None
-    for _, points in enumerate(trajectories):
+    for points in trajectories:
         if last_point:
             x_prev, y_prev = last_point
             _, x_first, y_first, _, _ = points[0]
@@ -77,7 +67,7 @@ def build_trajectory(trajectories: list):
     out.release()
 
 
-def build_video_visualization(data: pd.DataFrame):
+def build_video_visualization(data: pl.DataFrame):
     colors = [(0, 0, 0), (0, 0, 255), (0, 225, 255), (255, 225, 100), (0, 255, 0)]
     teams = ["", "Gamblers", "Ghosts"]
     video = cv2.VideoCapture("input/match.mp4")
@@ -87,8 +77,13 @@ def build_video_visualization(data: pd.DataFrame):
         30,
         frameSize=(640, 480),
     )
-    for key, group in data.groupby("frame_offset"):
-        video.set(cv2.CAP_PROP_POS_FRAMES, cast(int, key))  # ty: ignore[invalid-argument-type]
+    for (frame_offset,), group in (
+        data
+        .sort("frame_offset")
+        .partition_by("frame_offset",maintain_order=True,as_dict=True,include_key=False)
+        .items()
+    ):
+        video.set(cv2.CAP_PROP_POS_FRAMES, cast(int, frame_offset))
         ret, frame = video.read()
         shapes = np.zeros_like(frame, np.uint8)
         boxes_to_draw: list[tuple[int, int, int, int, tuple[int, int, int]]] = []
@@ -96,7 +91,7 @@ def build_video_visualization(data: pd.DataFrame):
             continue
         for class_id, mask_points,x_min,x_max,y_min,y_max in zip(
             group["class_id"],
-            group["mask_points"],
+            group["mask_points"].to_list(),
             group["x_min"],
             group["x_max"],
             group["y_min"],
@@ -125,13 +120,13 @@ def build_video_visualization(data: pd.DataFrame):
         ):            
             class_title = (
                 f"#{track_id}{cls} {teams[player_team]}"
-                if cls == "player" and pd.notna(player_team)
+                if cls == "player" and player_team is not None
                 else cls
             )
             cv2.putText(
                 dst,
                 class_title,
-                (x_min, y_min - 10),
+                (int(x_min), int(y_min) - 10),
                 cv2.FONT_HERSHEY_COMPLEX,
                 fontScale=0.3,
                 color=(0, 0, 0),

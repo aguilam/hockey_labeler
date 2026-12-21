@@ -3,9 +3,11 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
+import polars as pl
 from ultralytics.engine.results import Boxes
 from ultralytics.trackers import BYTETracker
+
+from schemes import TRAJECTORIES_SCHEMA
 
 
 def numpy_iou_box(box_a, box_b) -> float:
@@ -27,15 +29,17 @@ def numpy_iou_box(box_a, box_b) -> float:
     return intersection_area / union_area if union_area > 0 else 0.0
 
 
-def track_object_id(data: pd.DataFrame) -> pd.DataFrame:
+def track_object_id(data: pl.DataFrame) -> pl.DataFrame:
     print("Starting object tracking...")
-    if Path("output/tracked_data.json").exists():
+    if Path("output/tracked_data.parquet").exists():
         print("Skipping object tracking")
         print("Finished object tracking")
-        return pd.read_json("output/tracked_data.json", orient="split")
-    filtered_df = data.copy()
-    filtered_df.drop(["class"], axis=1, inplace=True)
-    sorted_df = filtered_df.sort_values(by="frame_offset", ascending=True)
+        return pl.read_parquet("output/tracked_data.parquet")
+    filtered_df = data.drop("class")
+    grouped_df = (filtered_df
+        .sort(by="frame_offset")
+        .partition_by("frame_offset",maintain_order=True,include_key=False,as_dict=True)
+    )
     args = Namespace(track_buffer=60, track_high_thresh=0.6, track_low_thresh=0.1)
     _default_args = {
         "match_thresh": 0.5,
@@ -50,41 +54,45 @@ def track_object_id(data: pd.DataFrame) -> pd.DataFrame:
         if not hasattr(args, k):
             setattr(args, k, v)
     tracker = BYTETracker(args, frame_rate=20)
-    grouped_df = sorted_df.groupby("frame_offset")
-    tracking_results = defaultdict(list)
-    procent = grouped_df.ngroups / 100
+    tracking_results: defaultdict[int, list[tuple[np.ndarray, str]]] = defaultdict(list)
+    procent = len(grouped_df) / 100
     tracked_frames = 0
-    for frame_id, group in grouped_df:
-        group = group.copy()
-        if group.empty:
+    for (frame_id,), group in grouped_df.items():
+        if group.is_empty():
             continue
 
         if "confidence" not in group.columns:
-            group.loc[:, "confidence"] = 1.0
+            group = group.with_columns(pl.lit(1.0,dtype=pl.Float64).alias("confidence"))
 
-        arr = group[
-            ["x_min", "y_min", "x_max", "y_max", "confidence", "class_id"]
-        ].to_numpy(dtype=np.float32)
-        if arr.size == 0:
-            continue
-
+        arr = (
+           group.select(["x_min", "y_min", "x_max", "y_max", "confidence", "class_id"])
+           .to_numpy()
+           .astype(np.float32)
+        )
         results = Boxes(arr, (480, 640))
-        tracks = tracker.update(results)
-        if tracks is not None and len(tracks) > 0:
-            for track in tracks:
-                for _, item in group.iterrows():
-                    iou_score = numpy_iou_box(
-                        np.array(track[:4]),
-                        item[["x_min", "y_min", "x_max", "y_max"]].to_numpy(),
-                    )
-                    if iou_score >= 0.8:
-                        tracking_results[frame_id].append((track, item["detection_id"]))
+        tracker_tracks = tracker.update(results)
+        if tracker_tracks is not None and len(tracker_tracks) > 0:
+            boxes = arr[:,:4].astype(np.float64)
+            d_ids = group["detection_id"].to_list()
+            area_boxes = (boxes[:,2] - boxes[:,0]) * (boxes[:,3] - boxes[:,1])
+            for track in tracker_tracks:
+                x1,y1,x2,y2 = track[:4]
+                ix1 = np.maximum(boxes[:,0],x1)
+                iy1 = np.maximum(boxes[:,1],y1)
+                ix2 = np.minimum(boxes[:,2],x2)
+                iy2 = np.minimum(boxes[:,3],y2)
+                inter = np.maximum(0.0,ix2 - ix1) * np.maximum(0.0, iy2 - iy1)
+                area_track = (x2 -x1) * (y2 - y1)
+                union = area_boxes + area_track - inter
+                iou = np.divide(inter, union, out=np.zeros_like(inter), where=union > 0)
+                for idx in np.flatnonzero(iou > 0.8):
+                    tracking_results[int(frame_id)].append((track, d_ids[int(idx)]))
         tracked_frames += 1
         print(
             f"\rTracked {round(tracked_frames / procent)}% frames", flush=True, end=""
         )
 
-    trajectories = []
+    trajectories: list[tuple[int, float, float, int, float, str]] = []
     for frame, tracks in tracking_results.items():
         for track, detection_id in tracks:
             x1, y1, x2, y2, track_id, conf, *_ = track
@@ -100,14 +108,11 @@ def track_object_id(data: pd.DataFrame) -> pd.DataFrame:
                     detection_id,
                 )
             )
-    results_df = pd.DataFrame(
+    results_df = pl.DataFrame(
         trajectories,
-        columns=["frame_offset", "x", "y", "track_id", "conf", "detection_id"],  # ty: ignore[invalid-argument-type]
+        schema=TRAJECTORIES_SCHEMA
     )
-    merged_df = data.merge(
-        results_df[["detection_id", "track_id"]], on="detection_id", how="left"
-    )
-    merged_df["track_id"] = merged_df["track_id"].fillna(-1).astype(int)
-    merged_df.to_json("output/tracked_data.json", orient="split", force_ascii=False)
+    merged_df = data.join(results_df[["detection_id", "track_id"]], on="detection_id", how="left")
+    merged_df.write_parquet("output/tracked_data.parquet")
     print("\nFinished object tracking")
     return merged_df

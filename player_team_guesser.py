@@ -3,15 +3,15 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import pandas as pd
+import polars as pl
 from scipy.cluster.vq import kmeans, vq
 
-
-def area_homography(data: pd.DataFrame):
+"""
+def area_homography(data: pl.DataFrame):
     pts_dst = np.array([[0, 0], [640, 0], [640, 480], [0, 480]]).astype(np.float32)
 
-    keypoints_data = pd.read_json(
-        "output/keypoints_predictions_normalized.json", orient="split"
+    keypoints_data = pl.read_json(
+        "output/keypoints_predictions_normalized.json"
     )
     video = cv2.VideoCapture("input/match.mp4")
 
@@ -37,15 +37,15 @@ def area_homography(data: pd.DataFrame):
     return im_dst
 
 
-def normalized_keypoints_data() -> pd.DataFrame:
-    if Path("output/keypoints_predictions_normalized.json").exists():
+def normalized_keypoints_data():
+    if Path("output/data/keypoints_predictions_normalized.json").exists():
         print("Skipping keypoints data normalization")
         print("Finished keypoints data normalization")
-        return pd.read_json(
-            "output/keypoints_predictions_normalized.json", orient="split"
+        return pl.read_parquet(
+            "output/data/keypoints_predictions_normalized.parquet"
         )
-    keypoints_pointer_df = pd.read_json("output/keypoints_predictions.json")
-    normalized_df = pd.json_normalize(
+    keypoints_pointer_df = pl.read_parquet("output/data/keypoints_predictions.parquet")
+    normalized_df = pl.json_normalize(
         keypoints_pointer_df["minecraft-hockey-rink-pointer"]
     )
 
@@ -54,7 +54,7 @@ def normalized_keypoints_data() -> pd.DataFrame:
     test = normalized_df.explode("predictions")
     test_non_null = test[test["predictions"].notna()].copy()
 
-    test2 = pd.json_normalize(
+    test2 = pl.json_normalize(
         data=test_non_null["predictions"], meta=["time_offset", "frame_offset"]
     )
     test2["frame_offset"] = test_non_null["frame_offset"].values
@@ -64,69 +64,79 @@ def normalized_keypoints_data() -> pd.DataFrame:
     test2["x_max"] = test2["x"] + test2["width"] / 2
     test2["y_max"] = test2["y"] + test2["height"] / 2
     test_final = test2
-    test_final.to_json(
-        "output/keypoints_predictions_normalized.json",
-        orient="split",
-        force_ascii=False,
+    test_final.to_parquet(
+        "output/data/keypoints_predictions_normalized.parquet",
     )
     print("Keypoints data normalized")
     return test_final
+"""
 
-
-def normalize_results_data() -> pd.DataFrame:
+def normalize_results_data() -> pl.DataFrame:
     print("Normalizing data...")
-    if Path("output/box_predictions_normalized.json").exists():
+    if Path("output/data/box_predictions_normalized.parquet").exists():
         print("Skipping normalizing data")
         print("Data normalized")
-        return pd.read_json("output/data/box_predictions_normalized.json", orient="split")
+        return pl.read_parquet("output/data/box_predictions_normalized.parquet")
     with open("output/box_predictions.json", "r") as file:
         data = json.load(file)
-    normalized_df = pd.json_normalize(data["hockey-labeler-drbmv"])
-
-    normalized_df["frame_offset"] = data["frame_offset"]
-    normalized_df["time_offset"] = data["time_offset"]
-    test = normalized_df.explode("predictions")
-    test_non_null = test[test["predictions"].notna()].copy()
-
-    norm = pd.json_normalize(
-        data=test_non_null["predictions"], meta=["time_offset", "frame_offset"]
+    normalized_df = pl.json_normalize(data["hockey-labeler-drbmv"]).with_columns(pl.Series("frame_offset",data["frame_offset"]),pl.Series("time_offset",data["time_offset"]))
+    norm = (
+        normalized_df
+        .explode("predictions")
+        .filter(pl.col("predictions")
+        .is_not_null())
+        .unnest("predictions")
+        .select([
+        "x", "y", "width", "height", "confidence", "class", "class_id",
+        "detection_id", "frame_offset", "time_offset",
+        ])
+        .with_columns(
+            (pl.col("x") - pl.col("width") / 2).alias("x_min"),
+            (pl.col("y") - pl.col("height") / 2).alias("y_min"),
+            (pl.col("x") + pl.col("width") / 2).alias("x_max"),
+            (pl.col("y") + pl.col("height") / 2).alias("y_max"),
+        )
     )
-    norm["frame_offset"] = test_non_null["frame_offset"].values
-    norm["time_offset"] = test_non_null["time_offset"].values
-    norm["x_min"] = norm["x"] - norm["width"] / 2
-    norm["y_min"] = norm["y"] - norm["height"] / 2
-    norm["x_max"] = norm["x"] + norm["width"] / 2
-    norm["y_max"] = norm["y"] + norm["height"] / 2
-    test_final = norm
-    test_final.to_json(
-        "output/data/box_predictions_normalized.json", orient="split", force_ascii=False
+    norm.write_parquet(
+        "output/data/box_predictions_normalized.parquet"
     )
     print("Data normalized")
-    return test_final
+    return norm
 
 
-def find_player_team(data: pd.DataFrame) -> pd.DataFrame:
+def find_player_team(data: pl.DataFrame) -> pl.DataFrame:
     print("Starting guess player team...")
-    if Path("output/data_with_players.json").exists():
+    if Path("output/data/data_with_players.parquet").exists():
         print("Skipping player team guessing")
         print("Finished guess player team")
-        return pd.read_json("output/data/data_with_players.json", orient="split")
-    players = data[data["class"] == "player"].reset_index(drop=True).copy()
+        return pl.read_parquet("output/data/data_with_players.parquet")
+    players = data.filter((pl.col("class") == "player") & pl.col("track_id").is_not_null()).sort(["track_id","frame_offset"])
     player_hsv = {}
     cap = cv2.VideoCapture("input/match.mp4")
     procent = len(players) / 100
     processed_rows = 0
-    for track_id, group in players.groupby("track_id"):
-        track_crop_hsv = []
-        for i, row in group.iterrows():
-            cap.set(cv2.CAP_PROP_POS_FRAMES, row["frame_offset"])
+    current_track: int | None = None
+    track_crop_hsv: list[np.ndarray] = []
+    def put_hsv():
+        if current_track is not None and track_crop_hsv:
+            player_hsv[current_track] = np.median(track_crop_hsv, axis=0)
+    try:
+        for track_id, frame_offset, y_min, y_max, x_min, x_max in players.select(["track_id", "frame_offset", "y_min", "y_max", "x_min", "x_max"]).iter_rows():
+            track_id = int(track_id)
+            if track_id != current_track:
+                put_hsv()
+                track_crop_hsv = []
+                current_track = track_id
+            cap.set(cv2.CAP_PROP_POS_FRAMES, frame_offset)
             ret, frame = cap.read()
             if not ret or frame is None:
                 continue
             crop = frame[
-                int(row["y_min"]) : int(row["y_max"]),
-                int(row["x_min"]) : int(row["x_max"]),
+                int(y_min) : int(y_max),
+                int(x_min) : int(x_max),
             ]
+            if crop.size == 0:
+                continue
             hsv_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
             median_hsv = np.median(hsv_crop.reshape(-1, 3), axis=0)
             track_crop_hsv.append(median_hsv)
@@ -134,12 +144,13 @@ def find_player_team(data: pd.DataFrame) -> pd.DataFrame:
             print(
                 f"\rGuessed {round(processed_rows / procent)}% rows", flush=True, end=""
             )
-        median_hsv = np.median(track_crop_hsv, axis=0)
-        player_hsv[track_id] = median_hsv
-
+        put_hsv()
+    finally:
+        cap.release()
     hsv_array = np.array(list(player_hsv.values()))
     if len(hsv_array) < 2:
-        return pd.DataFrame()
+        print("hsv array < 2 elements, teams not found")
+        return data.with_columns(pl.lit(None, dtype=pl.Int8).alias("player_team"))
     hsv_norm = np.column_stack(
         [hsv_array[:, 0] / 179, hsv_array[:, 1] / 255, hsv_array[:, 2] / 255]
     )
@@ -152,20 +163,17 @@ def find_player_team(data: pd.DataFrame) -> pd.DataFrame:
         team_map = {0: 2, 1: 1}
     teams = [team_map.get(l, 0) for l in labels]
 
-    cap.release()
-    result_df = data.copy()
-    result_df["player_team"] = np.nan
     track_ids_list = list(player_hsv.keys())
     track_to_team = {track_ids_list[i]: teams[i] for i in range(len(teams))}
 
-    player_mask = (result_df["class"] == "player") & (
-        result_df["track_id"].isin(track_to_team.keys())
+    result = data.with_columns(
+        pl.when(pl.col("class") == "player")
+        .then(pl.col("track_id")
+        .replace_strict(track_to_team,default=None,return_dtype=pl.Int8))
+        .alias("player_team")
     )
-    result_df.loc[player_mask, "player_team"] = result_df.loc[
-        player_mask, "track_id"
-    ].map(track_to_team)
-    result_df.to_json(
-        "output/data/data_with_players.json", orient="split", force_ascii=False
+    result.write_parquet(
+        "output/data/data_with_players.parquet"
     )
     print("\nFinished guess player team")
-    return result_df
+    return result

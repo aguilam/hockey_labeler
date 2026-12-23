@@ -7,12 +7,14 @@ from PIL import Image
 from sam3 import build_sam3_image_model
 from sam3.model.sam3_image_processor import Sam3Processor
 
+from constants import DATA_DIR
+
 
 def segment_objects(data: pl.DataFrame) -> pl.DataFrame:
     print("Starting object segmentation...")
-    if Path("output/data/segmented_data.parquet").exists():
+    if Path(DATA_DIR  + "segmented_data.parquet").exists():
         print("Skipping objects segmentation")
-        return pl.read_parquet("output/data/segmented_data.parquet")
+        return pl.read_parquet(DATA_DIR  + "segmented_data.parquet")
     filteredData =  data.filter(~pl.col("class").is_in(["scoreboard","goal"]))
     
     video = cv2.VideoCapture("input/match.mp4")
@@ -122,6 +124,6 @@ def segment_objects(data: pl.DataFrame) -> pl.DataFrame:
         }
     ).unique(subset="detection_id", keep="first")
     merged_pd = data.join(pointed_pd, on="detection_id", how="left",validate="m:1")
-    merged_pd.write_parquet("output/data/segmented_data.parquet")
+    merged_pd.write_parquet(DATA_DIR  + "segmented_data.parquet")
     print("\nFinished segments objects")
     return merged_pd

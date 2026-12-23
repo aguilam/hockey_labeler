@@ -5,6 +5,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from roboflow import Roboflow
 
+from constants import DATA_DIR
+
 load_dotenv()
 
 rf = Roboflow(os.getenv("ROBOFLOW_KEY"))
@@ -12,7 +14,7 @@ rf = Roboflow(os.getenv("ROBOFLOW_KEY"))
 
 def box_video_predict():
     print("Started box predict")
-    if Path("output/data/box_predictions.json").exists():
+    if Path(DATA_DIR  + "box_predictions.json").exists():
         print("Skipping box predict")
         print("Finished box predict")
         return
@@ -35,14 +37,14 @@ def box_video_predict():
             raise RuntimeError(
                 f"job {job_id} finished with status={status}, status_info={status_info}"
             )
-    with open("output/data/box_predictions.json", "w", encoding="utf-8") as f:
+    with open(DATA_DIR  + "box_predictions.json", "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
     print("Finished box predict")
 
 
 def keypoints_video_predict():
     print("Started keypoints predict")
-    if Path("output/data/keypoints_predictions.json").exists():
+    if Path(DATA_DIR  + "keypoints_predictions.json").exists():
         print("Skipping keypoints predict")
         print("Finished keypoints predict")
         return
@@ -67,6 +69,6 @@ def keypoints_video_predict():
             raise RuntimeError(
                 f"job {job_id} finished with status={status}, status_info={status_info}"
             )
-    with open("output/data/keypoints_predictions.json", "w", encoding="utf-8") as f:
+    with open(DATA_DIR  + "keypoints_predictions.json", "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
     print("Finished keypoints predict")

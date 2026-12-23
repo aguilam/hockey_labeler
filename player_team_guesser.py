@@ -6,6 +6,8 @@ import numpy as np
 import polars as pl
 from scipy.cluster.vq import kmeans, vq
 
+from constants import DATA_DIR
+
 """
 def area_homography(data: pl.DataFrame):
     pts_dst = np.array([[0, 0], [640, 0], [640, 480], [0, 480]]).astype(np.float32)
@@ -38,13 +40,13 @@ def area_homography(data: pl.DataFrame):
 
 
 def normalized_keypoints_data():
-    if Path("output/data/keypoints_predictions_normalized.json").exists():
+    if Path(DATA_DIR  + "keypoints_predictions_normalized.json").exists():
         print("Skipping keypoints data normalization")
         print("Finished keypoints data normalization")
         return pl.read_parquet(
-            "output/data/keypoints_predictions_normalized.parquet"
+            DATA_DIR  + "keypoints_predictions_normalized.parquet"
         )
-    keypoints_pointer_df = pl.read_parquet("output/data/keypoints_predictions.parquet")
+    keypoints_pointer_df = pl.read_parquet(DATA_DIR  + "keypoints_predictions.parquet")
     normalized_df = pl.json_normalize(
         keypoints_pointer_df["minecraft-hockey-rink-pointer"]
     )
@@ -65,7 +67,7 @@ def normalized_keypoints_data():
     test2["y_max"] = test2["y"] + test2["height"] / 2
     test_final = test2
     test_final.to_parquet(
-        "output/data/keypoints_predictions_normalized.parquet",
+        DATA_DIR  + "keypoints_predictions_normalized.parquet",
     )
     print("Keypoints data normalized")
     return test_final
@@ -73,10 +75,10 @@ def normalized_keypoints_data():
 
 def normalize_results_data() -> pl.DataFrame:
     print("Normalizing data...")
-    if Path("output/data/box_predictions_normalized.parquet").exists():
+    if Path(DATA_DIR  + "box_predictions_normalized.parquet").exists():
         print("Skipping normalizing data")
         print("Data normalized")
-        return pl.read_parquet("output/data/box_predictions_normalized.parquet")
+        return pl.read_parquet(DATA_DIR  + "box_predictions_normalized.parquet")
     with open("output/box_predictions.json", "r") as file:
         data = json.load(file)
     normalized_df = pl.json_normalize(data["hockey-labeler-drbmv"]).with_columns(pl.Series("frame_offset",data["frame_offset"]),pl.Series("time_offset",data["time_offset"]))
@@ -98,7 +100,7 @@ def normalize_results_data() -> pl.DataFrame:
         )
     )
     norm.write_parquet(
-        "output/data/box_predictions_normalized.parquet"
+        DATA_DIR  + "box_predictions_normalized.parquet"
     )
     print("Data normalized")
     return norm
@@ -106,10 +108,10 @@ def normalize_results_data() -> pl.DataFrame:
 
 def find_player_team(data: pl.DataFrame) -> pl.DataFrame:
     print("Starting guess player team...")
-    if Path("output/data/data_with_players.parquet").exists():
+    if Path(DATA_DIR  + "data_with_players.parquet").exists():
         print("Skipping player team guessing")
         print("Finished guess player team")
-        return pl.read_parquet("output/data/data_with_players.parquet")
+        return pl.read_parquet(DATA_DIR  + "data_with_players.parquet")
     players = data.filter((pl.col("class") == "player") & pl.col("track_id").is_not_null()).sort(["track_id","frame_offset"])
     player_hsv = {}
     cap = cv2.VideoCapture("input/match.mp4")
@@ -173,7 +175,7 @@ def find_player_team(data: pl.DataFrame) -> pl.DataFrame:
         .alias("player_team")
     )
     result.write_parquet(
-        "output/data/data_with_players.parquet"
+        DATA_DIR  + "data_with_players.parquet"
     )
     print("\nFinished guess player team")
     return result

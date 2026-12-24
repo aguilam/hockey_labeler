@@ -4,12 +4,20 @@ import pathlib
 import cv2
 import numpy as np
 
+from rink_pointer.train.process import make_targets
+from rink_pointer.train.schemas import ImageData, Letterbox, Point, PointClass
 
-def load_data():
+name_to_class = {
+    "corner": PointClass.CORNER,
+    "center": PointClass.CENTER,
+    "faceoff": PointClass.FACEOFF,
+}
+
+def load_data() -> list[ImageData]:
     val_matches: set[str] = {"robots-phantoms"}
     test_matches: set[str] = set()
-    train_labels: list[tuple[str,list[dict]]] = []
-    val_labels: list[tuple[str,list[dict]]] = []
+    train_labels: list[ImageData] = []
+    val_labels: list[ImageData] = []
     for json_label in pathlib.Path("annotation_data/labels").rglob("*.json"):
         with json_label.open() as f:
             label: dict = json.load(f)
@@ -17,42 +25,38 @@ def load_data():
             continue
         folder = label["source"]["dataset_folder"]
         source_path = label["source"]["source_path"]
-        points = label["points"]
+        points = [Point(class_id=name_to_class[p["class"]],x=float(p["x"]),y=float(p["y"])) for p in label["points"]]
         if folder in val_matches:
-            val_labels.append((source_path,points))
+            val_labels.append(ImageData(image_path=source_path,points=points))
         elif folder in test_matches:
             pass
         else:
-            train_labels.append((source_path,points))
+            train_labels.append(ImageData(image_path=source_path,points=points))
     print(f"val count: {len(val_labels)}\ntrain count: {len(train_labels)}")
     return train_labels
 
-def test_data(data: list[tuple[str,list[dict]]]):
-    path,points = data[-20]
-    img = cv2.imread(path)
+def box_data(data: ImageData) -> Letterbox:
+    img = cv2.imread(data.image_path)
     h,w = img.shape[:2]
     scale = min(640 / w,640 / h)
     new_w = round(w * scale)
     new_h = round(h * scale)
     pad_x = (640 -new_w) // 2
     pad_y = (640 - new_h) // 2
-    colors = {
-        "corner": (0, 0, 255),  
-        "center": (255, 0, 0),  
-        "faceoff": (0, 255, 0), 
-    }
     resized = cv2.resize(img,(new_w,new_h))
     canvas = np.zeros([640,640,3],dtype=np.uint8)
     canvas[pad_y : pad_y + new_h,pad_x : pad_x + new_w] = resized
-    for point in points:
-        point_x = round(point["x"] * scale + pad_x)
-        point_y = round(point["y"] * scale + pad_y)
-        cv2.circle(canvas,[point_x,point_y],10,colors[point["class"]],-1)
-    cv2.imshow("test",canvas)
-    cv2.waitKey(0)
-    cv2.destroyAllWindows()
+    letterboxed_points: list[Point] = []
+    for point in data.points:
+        x = point.x * scale + pad_x
+        y = point.y * scale + pad_y
+        letterboxed_points.append(Point(point.class_id,x,y))
+    mask,offset,heatmap = make_targets(letterboxed_points)
+    return Letterbox(image=canvas,mask=mask,offset=offset,heatmap=heatmap)
+
 def main():
     data = load_data()
-    test_data(data)
+    boxes = [box_data(box) for box in data]
+
 if __name__ == "__main__":
     main()
